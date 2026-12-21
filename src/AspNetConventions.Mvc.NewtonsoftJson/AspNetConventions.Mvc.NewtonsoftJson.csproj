@@ -1,0 +1,94 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- targets -->
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net9.0;net10.0;net11.0</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <!-- build -->
+  <PropertyGroup>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+    <DebugType>portable</DebugType>
+    <EmbedAllSources>true</EmbedAllSources>
+  </PropertyGroup>
+
+  <!-- analyzers -->
+  <PropertyGroup>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <AnalysisMode>all</AnalysisMode>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <NullablePublicOnly>true</NullablePublicOnly>
+  </PropertyGroup>
+
+  <!-- nuget package -->
+  <PropertyGroup>
+    <GeneratePackageOnBuild Condition="'$(Configuration)'=='Release'">true</GeneratePackageOnBuild>
+    <EnablePackageValidation>true</EnablePackageValidation>
+
+    <!-- Package Info -->
+    <PackageId>AspNetConventions.Mvc.NewtonsoftJson</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>keizrivas</Authors>
+    <Title>Newtonsoft.Json serialization for AspNetConventions.</Title>
+    <Description>
+      Newtonsoft.Json (Json.NET) adapter for AspNetConventions.
+    </Description>
+    <PackageTags>
+      mvc;csharp;dotnet;aspnetcore;rest-api;conventions;json-serialization;newtonsoft;json-net;web-api;api-conventions
+    </PackageTags>
+
+    <RepositoryUrl>https://github.com/keizrivas/AspNetConventions.Mvc.NewtonsoftJson</RepositoryUrl>
+    <PackageProjectUrl>https://keizrivas.github.io/AspNetConventions</PackageProjectUrl>
+    <RepositoryType>git</RepositoryType>
+
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageIcon>logo_128.png</PackageIcon>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <!-- sourcelink -->
+  <PropertyGroup>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <RepositoryCommit>$(SourceRevisionId)</RepositoryCommit>
+  </PropertyGroup>
+
+  <!-- files -->
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\assets\logo_128.png" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <!-- references -->
+  <ItemGroup>
+    <!-- ASP.NET Core -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="AspNetConventions" Version="[1.1.0,2.0.0)" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.NewtonsoftJson" Version="8.0.11"
+      Condition="'$(TargetFramework)' == 'net8.0'" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.NewtonsoftJson" Version="9.0.0"
+      Condition="'$(TargetFramework)' == 'net9.0'" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.NewtonsoftJson" Version="10.0.0"
+      Condition="'$(TargetFramework)' == 'net10.0'" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.NewtonsoftJson" Version="11.0.0"
+      Condition="'$(TargetFramework)' == 'net11.0'" />
+    <!-- SourceLink -->
+    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="10.0.301" PrivateAssets="All" />
+    <!-- Code Analysis -->
+    <PackageReference Include="Microsoft.CodeAnalysis.NetAnalyzers" Version="10.0.302"
+      PrivateAssets="All" />
+  </ItemGroup>
+
+  <!-- test access -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="AspNetConventions.Mvc.NewtonsoftJson.Tests" />
+  </ItemGroup>
+
+</Project>

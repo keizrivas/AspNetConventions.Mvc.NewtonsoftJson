@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AspNetConventions.Mvc.NewtonsoftJson/AspNetConventions.Mvc.NewtonsoftJson.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AspNetConventions.Mvc.NewtonsoftJson.Tests/AspNetConventions.Mvc.NewtonsoftJson.Tests.csproj" />
+  </Folder>
+</Solution>
