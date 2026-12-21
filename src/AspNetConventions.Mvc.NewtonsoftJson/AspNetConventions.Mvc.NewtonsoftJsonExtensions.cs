@@ -25,6 +25,8 @@ namespace AspNetConventions.Mvc.NewtonsoftJson
         /// <param name="configure">
         /// An optional action to configure the underlying <see cref="JsonSerializerSettings"/>. It runs
         /// last, after every convention has been applied, so it can override any of them.
+        /// If <c>options.Json.ConfigureAdapter&lt;NewtonsoftJsonAdapter, JsonSerializerSettings&gt;</c> was
+        /// also called in <c>AddAspNetConventions</c>, that delegate runs first and this one after it.
         /// </param>
         /// <returns>The same <see cref="IMvcBuilder"/> instance so that additional calls can be chained.</returns>
         /// <exception cref="ArgumentNullException">Thrown when <paramref name="builder"/> is null.</exception>
@@ -37,7 +39,13 @@ namespace AspNetConventions.Mvc.NewtonsoftJson
             // Swap the adapter used across the AspNetConventions pipeline.
             // Registered after the caller's own AddAspNetConventions configuration, so it always wins.
             builder.Services.Configure<AspNetConventionOptions>(options =>
-                options.Json.ConfigureAdapter<NewtonsoftJsonAdapter, JsonSerializerSettings>(configure));
+            {
+                // Keep a delegate already given through ConfigureAdapter, then run this one after it
+                var configured = options.Json.GetSerializerAdapter() as NewtonsoftJsonAdapter;
+                var combined = configured?.Configure + configure;
+
+                options.Json.ConfigureAdapter<NewtonsoftJsonAdapter, JsonSerializerSettings>(combined);
+            });
 
             // Swap MVC's input/output formatters over to Json.NET.
             builder.AddNewtonsoftJson();

@@ -1,4 +1,5 @@
 using AspNetConventions.Configuration.Options;
+using AspNetConventions.Mvc.NewtonsoftJson.Serialization.Adapters;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -38,9 +39,15 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Extensions
                         return;
                     }
 
-                    // Set json serializer settings
-                    if (options.Json.GetSerializerOptions() is JsonSerializerSettings serializerSettings)
+                    // Apply the conventions and the configure delegate to MVC's own settings,
+                    // so every setting the delegate changes reaches MVC, not only the conventions.
+                    if (options.Json.GetSerializerAdapter() is NewtonsoftJsonAdapter adapter)
                     {
+                        adapter.ApplyTo(jsonOptions.SerializerSettings);
+                    }
+                    else if (options.Json.GetSerializerOptions() is JsonSerializerSettings serializerSettings)
+                    {
+                        // A custom adapter built on Json.NET: copy what the conventions drive
                         jsonOptions.SerializerSettings.ApplyFrom(serializerSettings);
                     }
                 });
