@@ -1,5 +1,9 @@
 # AspNetConventions.Mvc.NewtonsoftJson
 
+[![License](https://img.shields.io/github/license/keizrivas/AspNetConventions.Mvc.NewtonsoftJson?label=License&labelColor=383f47)](https://github.com/keizrivas/AspNetConventions.Mvc.NewtonsoftJson?tab=MIT-1-ov-file)
+[![Build Status](https://github.com/keizrivas/AspNetConventions.Mvc.NewtonsoftJson/actions/workflows/build.yml/badge.svg)](https://github.com/keizrivas/AspNetConventions.Mvc.NewtonsoftJson/actions/workflows/build.yml)
+[![NuGet Version](https://img.shields.io/nuget/v/AspNetConventions.Mvc.NewtonsoftJson.svg?color=00a6f4&logo=nuget&logoColor=959da5&label=NuGet&labelColor=383f47)](https://www.nuget.org/packages/AspNetConventions.Mvc.NewtonsoftJson)
+
 **Newtonsoft.Json serialization for [AspNetConventions](https://www.nuget.org/packages/AspNetConventions)** — keeps every convention you already configured, and swaps the serializer underneath for Json.NET.
 
 ## Why?

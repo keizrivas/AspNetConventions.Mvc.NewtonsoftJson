@@ -1,7 +1,5 @@
 # AspNetConventions.Mvc.NewtonsoftJson
 
-![AspNetConventions](https://raw.githubusercontent.com/keizrivas/AspNetConventions/main/assets/asp_net_conventions.png)
-
 **Newtonsoft.Json serialization for [AspNetConventions](https://www.nuget.org/packages/AspNetConventions)** — keeps every convention you already configured, and swaps the serializer underneath for Json.NET.
 
 ## Why?
