@@ -8,6 +8,7 @@ using AspNetConventions.Core.Abstractions.Contracts;
 using AspNetConventions.Core.Converters;
 using AspNetConventions.Core.Enums;
 using AspNetConventions.Core.Enums.Json;
+using AspNetConventions.Mvc.NewtonsoftJson.Extensions;
 using AspNetConventions.Mvc.NewtonsoftJson.Serialization.Converters;
 using AspNetConventions.Mvc.NewtonsoftJson.Serialization.Policies;
 using AspNetConventions.Mvc.NewtonsoftJson.Serialization.Resolvers;
@@ -68,6 +69,42 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Adapters
                 return _jsonSerializerSettings;
             }
 
+            var settings = CreateConventionSettings();
+
+            // Serializer-specific escape hatch, applied last so it can override everything above.
+            _configure?.Invoke(settings);
+
+            _jsonSerializerSettings = settings;
+            return _jsonSerializerSettings;
+        }
+
+        /// <summary>
+        /// Gets the delegate passed to the constructor to configure <see cref="JsonSerializerSettings"/>.
+        /// </summary>
+        internal Action<JsonSerializerSettings>? Configure => _configure;
+
+        /// <summary>
+        /// Applies the conventions, then the configure delegate, to existing settings such as MVC's.
+        /// </summary>
+        /// <param name="target">The settings to update.</param>
+        /// <remarks>
+        /// The conventions are copied onto <paramref name="target"/> so that unrelated MVC defaults stay,
+        /// then the configure delegate runs on <paramref name="target"/> itself, so every setting it
+        /// changes reaches the target, not only the ones the conventions drive.
+        /// </remarks>
+        internal void ApplyTo(JsonSerializerSettings target)
+        {
+            ArgumentNullException.ThrowIfNull(target);
+
+            target.ApplyFrom(CreateConventionSettings());
+            _configure?.Invoke(target);
+        }
+
+        /// <summary>
+        /// Creates the settings produced by the conventions alone, without the configure delegate.
+        /// </summary>
+        private JsonSerializerSettings CreateConventionSettings()
+        {
             var namingStrategy = GetNamingStrategy();
             var (nullValueHandling, defaultValueHandling) = MapIgnoreCondition();
 
@@ -106,11 +143,7 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Adapters
                 }
             }
 
-            // Serializer-specific escape hatch, applied last so it can override everything above.
-            _configure?.Invoke(settings);
-
-            _jsonSerializerSettings = settings;
-            return _jsonSerializerSettings;
+            return settings;
         }
 
         string IJsonSerializerAdapter.Serialize<TValue>(TValue value)
