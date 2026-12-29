@@ -58,13 +58,13 @@ Minimal API endpoints are not covered. `Results.Json` and `WriteAsJsonAsync` are
 | --- | --- |
 | `CaseStyle` / `CaseConverter` | `NamingStrategy` on the contract resolver |
 | `ConfigureTypes` / `ScanAssemblies` | `ConventionContractResolver` |
-| `IgnoreCondition` | `NullValueHandling` + `DefaultValueHandling` |
+| `IgnoreCondition` | `NullValueHandling` + `DefaultValueHandling`, applied only when writing |
 | `WriteIndented` | `Formatting` |
 | `MaxDepth` | `MaxDepth` |
 | `UseStringEnumConverter` | `StringEnumConverter` |
 | `Converters` | `JsonSerializerSettings.Converters` (entries implementing Json.NET's `JsonConverter`) |
 | `NumberHandling.WriteAsString` | bundled `NumberAsStringConverter` |
-| `NumberHandling.AllowNamedFloatingPointLiterals` | `FloatFormatHandling.Symbol` |
+| `NumberHandling.AllowNamedFloatingPointLiterals` | `FloatFormatHandling.String` (`"NaN"`, `"Infinity"`), used with every value |
 | `Hooks` | applied by the contract resolver |
 
 Two options have no Json.NET counterpart and are ignored:
@@ -73,6 +73,15 @@ Two options have no Json.NET counterpart and are ignored:
 - **`AllowTrailingCommas`** — not configurable on `JsonSerializerSettings`.
 
 `IgnoreCondition.Always` has no global equivalent either (System.Text.Json rejects it as a default too); it degrades to ignoring nulls and defaults. Use `ConfigureTypes` to drop specific properties or types outright.
+
+Dictionary keys follow the casing style too, so different keys can end up with the same name. To write them unchanged:
+
+```csharp
+.AddNewtonsoftJsonConventions(settings =>
+{
+    ((DefaultContractResolver)settings.ContractResolver!).NamingStrategy!.ProcessDictionaryKeys = false;
+});
+```
 
 ## Documentation
 
