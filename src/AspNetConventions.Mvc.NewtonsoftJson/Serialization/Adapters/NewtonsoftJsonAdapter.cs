@@ -12,6 +12,7 @@ using AspNetConventions.Mvc.NewtonsoftJson.Extensions;
 using AspNetConventions.Mvc.NewtonsoftJson.Serialization.Converters;
 using AspNetConventions.Mvc.NewtonsoftJson.Serialization.Policies;
 using AspNetConventions.Mvc.NewtonsoftJson.Serialization.Resolvers;
+using Microsoft.AspNetCore.WebUtilities;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using Newtonsoft.Json.Serialization;
@@ -29,6 +30,13 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Adapters
     /// </remarks>
     public class NewtonsoftJsonAdapter : IJsonSerializerAdapter
     {
+        // The default of MVC for Json.NET, used when the option is 0. With a higher one, such as the 64 of Json.NET,
+        // MVC can answer a body that exceeds it with a 500 instead of a validation error.
+        private const int DefaultMaxDepth = 32;
+
+        // Bodies above this size, in bytes, are buffered in a temporary file, as MVC does
+        private const int BufferThreshold = 30 * 1024;
+
         private static readonly UTF8Encoding _utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
         private readonly JsonSerializationOptions _options;
@@ -98,6 +106,12 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Adapters
 
             target.ApplyFrom(CreateConventionSettings());
             _configure?.Invoke(target);
+
+            // MVC reads and writes with the target, so its null and default handling is the one that counts
+            if (target.ContractResolver is ConventionContractResolver resolver)
+            {
+                resolver.Settings = target;
+            }
         }
 
         /// <summary>
@@ -108,19 +122,24 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Adapters
             var namingStrategy = GetNamingStrategy();
             var (nullValueHandling, defaultValueHandling) = MapIgnoreCondition();
 
+            var resolver = new ConventionContractResolver(
+                _options.BuildTypeRules(),
+                namingStrategy,
+                _options.Hooks,
+                _options.IgnoreCondition);
+
             var settings = new JsonSerializerSettings
             {
-                ContractResolver = new ConventionContractResolver(
-                    _options.BuildTypeRules(),
-                    namingStrategy,
-                    _options.Hooks),
+                ContractResolver = resolver,
                 NullValueHandling = nullValueHandling,
                 DefaultValueHandling = defaultValueHandling,
                 Formatting = _options.WriteIndented ? Formatting.Indented : Formatting.None,
 
-                // Json.NET treats MaxDepth as "unbounded" when null; the option uses 0 for that.
-                MaxDepth = _options.MaxDepth > 0 ? _options.MaxDepth : null
+                // Never null: Json.NET would read any depth, and a deeply nested body would overflow the stack
+                MaxDepth = _options.MaxDepth > 0 ? _options.MaxDepth : DefaultMaxDepth
             };
+
+            resolver.Settings = settings;
 
             ApplyNumberHandling(settings);
 
@@ -177,8 +196,9 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Adapters
         /// <param name="cancellationToken">A token to monitor for cancellation requests.</param>
         /// <returns>A <see cref="ValueTask"/> representing the asynchronous operation.</returns>
         /// <remarks>
-        /// Json.NET has no asynchronous object graph writer: the graph is written into a buffered
-        /// writer synchronously and only the flush to <paramref name="stream"/> is awaited.
+        /// Json.NET has no asynchronous object graph writer: the graph is written synchronously into a
+        /// buffer, which is then copied to <paramref name="stream"/>. Servers such as Kestrel reject
+        /// synchronous writes to the response body.
         /// The stream is left open, since the caller owns it.
         /// </remarks>
         public async ValueTask SerializeAsync<TValue>(
@@ -190,7 +210,10 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Adapters
 
             var serializer = JsonSerializer.Create(GetOptions());
 
-            var writer = new StreamWriter(stream, _utf8NoBom, bufferSize: 1024, leaveOpen: true);
+            var buffer = new FileBufferingWriteStream();
+            await using var _ = buffer.ConfigureAwait(false);
+
+            var writer = new StreamWriter(buffer, _utf8NoBom, bufferSize: 1024, leaveOpen: true);
             await using (writer.ConfigureAwait(false))
             {
                 using var jsonWriter = new JsonTextWriter(writer)
@@ -203,6 +226,8 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Adapters
 
                 await jsonWriter.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
+
+            await buffer.DrainBufferAsync(stream, cancellationToken).ConfigureAwait(false);
         }
 
         TValue? IJsonSerializerAdapter.Deserialize<TValue>(string json) where TValue : default
@@ -237,17 +262,23 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Adapters
         /// <returns>A <see cref="ValueTask"/> that represents the asynchronous operation. The result contains the deserialized object of type
         /// TValue, or null if the JSON content is empty or cannot be deserialized to type TValue.</returns>
         /// <remarks>
-        /// Json.NET reads synchronously; the returned <see cref="ValueTask"/> is already completed.
+        /// Json.NET reads synchronously, so the content is first read into a buffer. Servers such as Kestrel
+        /// reject synchronous reads of the request body.
         /// The stream is left open, since the caller owns it.
         /// </remarks>
-        public ValueTask<TValue?> DeserializeAsync<TValue>(Stream stream, CancellationToken cancellationToken = default)
+        public async ValueTask<TValue?> DeserializeAsync<TValue>(Stream stream, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             var serializer = JsonSerializer.Create(GetOptions());
 
+            var buffer = new FileBufferingReadStream(stream, BufferThreshold);
+            await using var _ = buffer.ConfigureAwait(false);
+            await buffer.DrainAsync(cancellationToken).ConfigureAwait(false);
+            buffer.Position = 0;
+
             using var reader = new StreamReader(
-                stream,
+                buffer,
                 Encoding.UTF8,
                 detectEncodingFromByteOrderMarks: true,
                 bufferSize: 1024,
@@ -255,7 +286,7 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Adapters
 
             using var jsonReader = new JsonTextReader(reader) { CloseInput = false };
 
-            return new ValueTask<TValue?>(serializer.Deserialize<TValue>(jsonReader));
+            return serializer.Deserialize<TValue>(jsonReader);
         }
 
         /// <summary>
@@ -323,26 +354,16 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Adapters
         /// <remarks>
         /// <c>AllowReadingFromString</c> needs no configuration: Json.NET already coerces numeric
         /// strings back to numbers. <c>WriteAsString</c> is supplied by
-        /// <see cref="NumberAsStringConverter"/>, and <c>AllowNamedFloatingPointLiterals</c> maps to
-        /// <see cref="FloatFormatHandling.Symbol"/>, which writes NaN/Infinity unquoted.
+        /// <see cref="NumberAsStringConverter"/>. NaN and Infinity are always written as strings, as
+        /// <c>AllowNamedFloatingPointLiterals</c> does in System.Text.Json: without quotes the JSON is not valid.
         /// </remarks>
         private void ApplyNumberHandling(JsonSerializerSettings settings)
         {
-            switch (_options.NumberHandling)
+            settings.FloatFormatHandling = FloatFormatHandling.String;
+
+            if (_options.NumberHandling.HasFlag(NumberHandling.WriteAsString))
             {
-                case NumberHandling.WriteAsString:
-                    settings.Converters.Add(new NumberAsStringConverter());
-                    break;
-
-                case NumberHandling.AllowNamedFloatingPointLiterals:
-                    settings.FloatFormatHandling = FloatFormatHandling.Symbol;
-                    break;
-
-                case NumberHandling.Strict:
-                case NumberHandling.AllowReadingFromString:
-                default:
-                    settings.FloatFormatHandling = FloatFormatHandling.String;
-                    break;
+                settings.Converters.Add(new NumberAsStringConverter());
             }
         }
     }

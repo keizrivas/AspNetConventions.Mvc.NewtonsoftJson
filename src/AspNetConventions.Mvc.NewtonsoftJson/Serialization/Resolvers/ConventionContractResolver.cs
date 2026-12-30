@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using AspNetConventions.Core.Enums.Json;
 using AspNetConventions.Core.Hooks;
@@ -21,6 +22,7 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Resolvers
     {
         private readonly JsonTypeRulesSnapshot _rules;
         private readonly JsonSerializationHooks? _hooks;
+        private readonly IgnoreCondition _globalCondition;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="ConventionContractResolver"/> class.
@@ -33,15 +35,24 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Resolvers
         /// <param name="hooks">
         /// Optional hooks for extending the resolution pipeline with custom logic.
         /// </param>
+        /// <param name="globalCondition">The ignore condition of the properties without one of their own.</param>
         public ConventionContractResolver(
             JsonTypeRulesSnapshot rules,
             NamingStrategy? namingStrategy = null,
-            JsonSerializationHooks? hooks = null)
+            JsonSerializationHooks? hooks = null,
+            IgnoreCondition globalCondition = IgnoreCondition.Never)
         {
             _rules = rules ?? throw new ArgumentNullException(nameof(rules));
             _hooks = hooks;
+            _globalCondition = globalCondition;
             NamingStrategy = namingStrategy;
         }
+
+        /// <summary>
+        /// Gets or sets the settings that use this resolver. They are read when a contract is created,
+        /// after the configure delegates ran.
+        /// </summary>
+        internal JsonSerializerSettings? Settings { get; set; }
 
         /// <summary>
         /// Creates the properties for <paramref name="type"/> with all configured rules applied.
@@ -56,14 +67,18 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Resolvers
                 return properties;
             }
 
+            var hasOrderRule = false;
             foreach (var property in properties)
             {
-                ApplyRules(type, property);
+                hasOrderRule |= ApplyRules(type, property);
             }
 
-            // base.CreateProperties already ordered the list, so it has to be sorted again
-            // now that the rules may have assigned a different Order.
-            var ordered = properties.OrderBy(p => p.Order ?? -1).ToList();
+            // base.CreateProperties already ordered the list, so it has to be sorted again when a rule assigned
+            // a different Order. The rules count properties without an order as 0, as System.Text.Json does,
+            // while Json.NET counts them as -1.
+            var ordered = hasOrderRule
+                ? properties.OrderBy(p => p.Order ?? 0).ToList()
+                : properties;
 
             // OnTypeResolved hook
             if (_hooks?.OnTypeResolved != null)
@@ -82,7 +97,8 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Resolvers
         /// <summary>
         /// Applies the naming, ordering, ignore and hook rules to a single property.
         /// </summary>
-        private void ApplyRules(Type type, JsonProperty property)
+        /// <returns><see langword="true"/> if a rule assigned the order of the property.</returns>
+        private bool ApplyRules(Type type, JsonProperty property)
         {
             // Json.NET already carries the CLR member name, so no reverse name map is needed here.
             var clrName = property.UnderlyingName ?? property.PropertyName!;
@@ -90,15 +106,7 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Resolvers
 
             if (propertyType is null)
             {
-                return;
-            }
-
-            // TypeIgnoreRules: highest priority, checked first.
-            var typeIgnoreCondition = ResolveTypeIgnoreCondition(propertyType);
-            if (typeIgnoreCondition.HasValue)
-            {
-                SetShouldSerialize(property, propertyType, typeIgnoreCondition.Value, hook: null, type, clrName);
-                return;
+                return false;
             }
 
             // Per-type per-property rule.
@@ -131,11 +139,118 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Resolvers
             var condition = typeRule?.Ignore
                 ?? ResolveGlobalIgnoreCondition(clrName, property.PropertyName!);
 
-            // ShouldSerializeProperty hook
-            if (_hooks?.ShouldSerializeProperty != null || condition.HasValue)
+            // TypeIgnoreRules: highest priority, but it never shows a property that is always ignored.
+            var typeIgnoreCondition = ResolveTypeIgnoreCondition(propertyType);
+            if (typeIgnoreCondition.HasValue && condition != IgnoreCondition.Always)
             {
-                SetShouldSerialize(property, propertyType, condition, _hooks?.ShouldSerializeProperty, type, clrName);
+                condition = typeIgnoreCondition;
             }
+
+            var typeCondition = typeIgnoreCondition.HasValue
+                ? null
+                : ResolveAdditionalTypeIgnoreCondition(propertyType);
+
+            // ShouldSerializeProperty hook
+            if (_hooks?.ShouldSerializeProperty != null || condition.HasValue || typeCondition.HasValue)
+            {
+                SetShouldSerialize(property, propertyType, condition, typeCondition, _hooks?.ShouldSerializeProperty, type, clrName);
+            }
+
+            return typeRule?.Order.HasValue == true;
+        }
+
+        /// <summary>
+        /// Creates the contract of an object and applies the global ignore condition to its properties.
+        /// </summary>
+        protected override JsonObjectContract CreateObjectContract(Type objectType)
+        {
+            var contract = base.CreateObjectContract(objectType);
+            ApplyGlobalIgnoreCondition(contract);
+            return contract;
+        }
+
+        /// <summary>
+        /// Makes the global ignore condition apply only when writing.
+        /// </summary>
+        /// <remarks>
+        /// Json.NET also uses <c>Ignore</c> when reading: a <c>null</c> or a default value sent by the client would be
+        /// dropped, and the property would keep its initial value. Settings of the application (attributes or the
+        /// configure delegate) keep the meaning they have in Json.NET.
+        /// </remarks>
+        private void ApplyGlobalIgnoreCondition(JsonObjectContract contract)
+        {
+            if (Settings is null || _globalCondition == IgnoreCondition.Never)
+            {
+                return;
+            }
+
+            var ignoreNull = Settings.NullValueHandling == NullValueHandling.Ignore
+                && contract.ItemNullValueHandling is null;
+            var ignoreDefault = _globalCondition != IgnoreCondition.WhenWritingNull
+                && Settings.DefaultValueHandling == DefaultValueHandling.Ignore;
+
+            foreach (var property in contract.Properties)
+            {
+                if (property.PropertyType is not { } type || property.ValueProvider is not { } valueProvider || !property.Readable)
+                {
+                    continue;
+                }
+
+                // A property that cannot be null keeps ignoring a null sent by the client, instead of rejecting it
+                var skipNull = ignoreNull && property.NullValueHandling is null
+                    && (!type.IsValueType || Nullable.GetUnderlyingType(type) != null);
+                var skipDefault = ignoreDefault && property.DefaultValueHandling is null;
+
+                if (!skipNull && !skipDefault)
+                {
+                    continue;
+                }
+
+                if (skipNull)
+                {
+                    property.NullValueHandling = NullValueHandling.Include;
+                }
+
+                if (skipDefault)
+                {
+                    property.DefaultValueHandling = DefaultValueHandling.Include;
+                }
+
+                var defaultValue = property.DefaultValue;
+                var shouldSerialize = property.ShouldSerialize;
+
+                property.ShouldSerialize = instance =>
+                {
+                    var value = valueProvider.GetValue(instance);
+
+                    if ((skipNull && value is null) || (skipDefault && IsJsonDefault(value, defaultValue, type)))
+                    {
+                        return false;
+                    }
+
+                    return shouldSerialize?.Invoke(instance) ?? true;
+                };
+            }
+        }
+
+        /// <summary>
+        /// Determines whether Json.NET considers a value the default one, which <c>[DefaultValue]</c> can change.
+        /// </summary>
+        private static bool IsJsonDefault(object? value, object? defaultValue, Type propertyType)
+        {
+            if (defaultValue is null)
+            {
+                return IsDefaultValue(value, propertyType);
+            }
+
+            // The attribute can hold another integer type, such as [DefaultValue(5)] on a long
+            return Equals(value, defaultValue)
+                || (IsInteger(value) && IsInteger(defaultValue)
+                    && Convert.ToDecimal(value, CultureInfo.InvariantCulture)
+                        == Convert.ToDecimal(defaultValue, CultureInfo.InvariantCulture));
+
+            static bool IsInteger(object? number)
+                => Convert.GetTypeCode(number) is >= TypeCode.SByte and <= TypeCode.UInt64;
         }
 
         /// <summary>
@@ -153,6 +268,7 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Resolvers
             JsonProperty property,
             Type propertyType,
             IgnoreCondition? condition,
+            IgnoreCondition? typeCondition,
             Func<object, object?, string, Type, bool>? hook,
             Type declaringType,
             string clrName)
@@ -169,10 +285,13 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Resolvers
                 property.DefaultValueHandling = DefaultValueHandling.Include;
             }
 
+            // The ShouldSerialize{Name} method of the type, unless a rule replaces it
+            var shouldSerialize = condition.HasValue ? null : property.ShouldSerialize;
+
             property.ShouldSerialize = instance =>
             {
                 // Always never reads the value.
-                if (condition == IgnoreCondition.Always)
+                if (condition == IgnoreCondition.Always || typeCondition == IgnoreCondition.Always)
                 {
                     return false;
                 }
@@ -186,39 +305,68 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Resolvers
                     return false;
                 }
 
+                if (typeCondition.HasValue &&
+                    !ShouldSerializeProperty(value, propertyType, typeCondition.Value))
+                {
+                    return false;
+                }
+
+                if (shouldSerialize?.Invoke(instance) == false)
+                {
+                    return false;
+                }
+
                 return hook == null || hook(instance, value, clrName, declaringType);
             };
         }
 
         /// <summary>
-        /// Walks the inheritance chain (and interfaces) of <paramref name="type"/> looking for
-        /// a per-property rule registered for <paramref name="clrPropertyName"/>.
+        /// Combines the per-property rules registered for <paramref name="clrPropertyName"/> in the inheritance
+        /// chain (and interfaces) of <paramref name="type"/>.
         /// </summary>
+        /// <remarks>
+        /// Each setting comes from the most derived type that sets it, so a rule that only changes the order
+        /// of a property does not cancel the ignore condition of its base type.
+        /// </remarks>
         private JsonPropertyTypeRule? ResolvePropertyRule(Type type, string clrPropertyName)
         {
+            JsonPropertyTypeRule? result = null;
+
             for (var current = type; current != null; current = current.BaseType)
             {
-                var key = current.IsGenericType ? current.GetGenericTypeDefinition() : current;
-
-                if (_rules.PropertyRules.TryGetValue(key, out var props) &&
-                    props.TryGetValue(clrPropertyName, out var rule))
-                {
-                    return rule;
-                }
+                AddRules(current);
             }
 
             foreach (var iface in type.GetInterfaces())
             {
-                var key = iface.IsGenericType ? iface.GetGenericTypeDefinition() : iface;
+                AddRules(iface);
+            }
 
-                if (_rules.PropertyRules.TryGetValue(key, out var props) &&
-                    props.TryGetValue(clrPropertyName, out var rule))
+            return result;
+
+            void AddRules(Type declaringType)
+            {
+                // A closed generic type is more specific than its open definition
+                AddRule(declaringType);
+                if (declaringType.IsGenericType)
                 {
-                    return rule;
+                    AddRule(declaringType.GetGenericTypeDefinition());
                 }
             }
 
-            return null;
+            void AddRule(Type key)
+            {
+                if (_rules.PropertyRules.TryGetValue(key, out var props) &&
+                    props.TryGetValue(clrPropertyName, out var rule))
+                {
+                    result = result is null
+                        ? rule
+                        : new JsonPropertyTypeRule(
+                            result.Ignore ?? rule.Ignore,
+                            result.Name ?? rule.Name,
+                            result.Order ?? rule.Order);
+                }
+            }
         }
 
         /// <summary>
@@ -232,6 +380,33 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Resolvers
                 var key = current.IsGenericType ? current.GetGenericTypeDefinition() : current;
 
                 if (_rules.TypeIgnoreRules.TryGetValue(key, out var rule))
+                {
+                    return rule;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Checks <c>TypeIgnoreRules</c> for closed generic types and for the underlying type of nullable values,
+        /// which <see cref="ResolveTypeIgnoreCondition"/> does not match.
+        /// </summary>
+        /// <remarks>
+        /// This condition is added to the other rules of the property instead of replacing them, so it can only
+        /// hide more values.
+        /// </remarks>
+        private IgnoreCondition? ResolveAdditionalTypeIgnoreCondition(Type propertyValueType)
+        {
+            if (_rules.TypeIgnoreRules.TryGetValue(propertyValueType, out var rule))
+            {
+                return rule;
+            }
+
+            var valueType = Nullable.GetUnderlyingType(propertyValueType) ?? propertyValueType;
+            for (var current = valueType; current != null; current = current.BaseType)
+            {
+                if (_rules.TypeIgnoreRules.TryGetValue(current, out rule))
                 {
                     return rule;
                 }

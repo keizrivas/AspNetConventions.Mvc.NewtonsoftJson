@@ -36,7 +36,8 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Converters
         /// </param>
         public MetadataJsonConverter(NamingStrategy? namingStrategy)
         {
-            _transformKey = key => namingStrategy?.GetDictionaryKey(key) ?? key;
+            // GetDictionaryKey would return the key unchanged when ProcessDictionaryKeys is off
+            _transformKey = key => namingStrategy?.GetPropertyName(key, hasSpecifiedName: false) ?? key;
             _requestTypeKey = _transformKey(Metadata.RequestTypeKey);
             _timestampKey = _transformKey(Metadata.TimestampKey);
             _traceIdKey = _transformKey(Metadata.TraceIdKey);
@@ -76,7 +77,7 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Converters
                     continue;
                 }
 
-                var key = (string)reader.Value!;
+                var key = GetMetadataKey((string)reader.Value!);
 
                 if (!reader.Read())
                 {
@@ -110,6 +111,20 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Converters
             }
 
             writer.WriteEndObject();
+        }
+
+        /// <summary>
+        /// Returns the built-in key written as <paramref name="jsonKey"/>. Custom keys are returned as they are,
+        /// since their original casing is unknown.
+        /// </summary>
+        private string GetMetadataKey(string jsonKey)
+        {
+            return jsonKey == _requestTypeKey ? Metadata.RequestTypeKey
+                : jsonKey == _timestampKey ? Metadata.TimestampKey
+                : jsonKey == _traceIdKey ? Metadata.TraceIdKey
+                : jsonKey == _pathKey ? Metadata.PathKey
+                : jsonKey == _exceptionKey ? Metadata.ExceptionKey
+                : jsonKey;
         }
 
         /// <summary>
