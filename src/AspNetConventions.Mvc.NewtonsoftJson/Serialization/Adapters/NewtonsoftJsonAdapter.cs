@@ -126,7 +126,10 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Adapters
                 _options.BuildTypeRules(),
                 namingStrategy,
                 _options.Hooks,
-                _options.IgnoreCondition);
+                _options.IgnoreCondition)
+            {
+                ConvertEnumKeys = _options.UseStringEnumConverter,
+            };
 
             var settings = new JsonSerializerSettings
             {
@@ -143,9 +146,10 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Adapters
 
             ApplyNumberHandling(settings);
 
-            // Add metadata converter to ensure Metadata keys always follow the naming strategy,
-            // regardless of how ProcessDictionaryKeys is configured for other types.
+            // Metadata and validation errors are part of the response, so their keys always follow the
+            // naming strategy, regardless of how ProcessDictionaryKeys is configured for other types.
             settings.Converters.Add(new MetadataJsonConverter(namingStrategy));
+            settings.Converters.Add(new ValidationErrorsJsonConverter(namingStrategy));
 
             // Add string enum converter with naming strategy if enabled
             if (_options.UseStringEnumConverter)
@@ -314,12 +318,12 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Adapters
             return CreateNamingStrategy(caseConverter);
         }
 
-        private static CustomNamingStrategy CreateNamingStrategy(ICaseConverter converter)
+        private CustomNamingStrategy CreateNamingStrategy(ICaseConverter converter)
         {
             return new CustomNamingStrategy(converter)
             {
                 // Mirrors DictionaryKeyPolicy on the System.Text.Json side.
-                ProcessDictionaryKeys = true,
+                ProcessDictionaryKeys = !_options.PreserveDictionaryKeys,
 
                 // Names pinned with [JsonProperty("...")] stay untouched, matching how
                 // System.Text.Json honours [JsonPropertyName].

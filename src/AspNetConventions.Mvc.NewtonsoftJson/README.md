@@ -57,6 +57,7 @@ Minimal API endpoints are not covered. `Results.Json` and `WriteAsJsonAsync` are
 | `JsonSerializationOptions` | Json.NET |
 | --- | --- |
 | `CaseStyle` / `CaseConverter` | `NamingStrategy` on the contract resolver |
+| `PreserveDictionaryKeys` | `ProcessDictionaryKeys` on the naming strategy |
 | `ConfigureTypes` / `ScanAssemblies` | `ConventionContractResolver` |
 | `IgnoreCondition` | `NullValueHandling` + `DefaultValueHandling`, applied only when writing |
 | `WriteIndented` | `Formatting` |
@@ -74,14 +75,7 @@ Two options have no Json.NET counterpart and are ignored:
 
 `IgnoreCondition.Always` has no global equivalent either (System.Text.Json rejects it as a default too); it degrades to ignoring nulls and defaults. Use `ConfigureTypes` to drop specific properties or types outright.
 
-Dictionary keys follow the casing style too, so different keys can end up with the same name. To write them unchanged:
-
-```csharp
-.AddNewtonsoftJsonConventions(settings =>
-{
-    ((DefaultContractResolver)settings.ContractResolver!).NamingStrategy!.ProcessDictionaryKeys = false;
-});
-```
+Dictionary keys follow the casing style too, so different keys can end up with the same name. When keys are data, set `options.Json.PreserveDictionaryKeys = true` to write them unchanged. `Metadata` and validation error keys always follow the casing style.
 
 ## Documentation
 
