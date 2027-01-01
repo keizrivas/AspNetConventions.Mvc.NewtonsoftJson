@@ -55,6 +55,28 @@ namespace AspNetConventions.Mvc.NewtonsoftJson.Serialization.Resolvers
         internal JsonSerializerSettings? Settings { get; set; }
 
         /// <summary>
+        /// Gets whether enum dictionary keys are converted even when the other keys are not.
+        /// </summary>
+        /// <remarks>
+        /// The enum converter of System.Text.Json also names the keys, whatever the dictionary key policy is.
+        /// </remarks>
+        internal bool ConvertEnumKeys { get; init; }
+
+        /// <summary>
+        /// Creates the contract of a dictionary.
+        /// </summary>
+        protected override JsonDictionaryContract CreateDictionaryContract(Type objectType)
+        {
+            var contract = base.CreateDictionaryContract(objectType);
+            if (ConvertEnumKeys && contract.DictionaryKeyType?.IsEnum == true && NamingStrategy is { } namingStrategy)
+            {
+                contract.DictionaryKeyResolver = key => namingStrategy.GetPropertyName(key, hasSpecifiedName: false);
+            }
+
+            return contract;
+        }
+
+        /// <summary>
         /// Creates the properties for <paramref name="type"/> with all configured rules applied.
         /// </summary>
         protected override IList<JsonProperty> CreateProperties(Type type, MemberSerialization memberSerialization)
